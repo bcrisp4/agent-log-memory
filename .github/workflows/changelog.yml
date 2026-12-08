@@ -1,0 +1,36 @@
+name: Changelog
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  changelog:
+    name: Changelog updated
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that CHANGELOG.md changed, or that skip-changelog is set
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        run: |
+          if [ "$SKIP" = "true" ]; then
+            echo "The skip-changelog label is set."
+            exit 0
+          fi
+          if git diff --name-only "$BASE...$HEAD" | grep -qx 'CHANGELOG.md'; then
+            echo "CHANGELOG.md changed."
+            exit 0
+          fi
+          echo "::error file=CHANGELOG.md::Add an entry under [Unreleased] in CHANGELOG.md, or add the skip-changelog label."
+          exit 1

@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.claude-plugin/types/
+node_modules/
+coverage.xml
+.coverage
+.DS_Store

@@ -1,0 +1,13 @@
+{
+  "name": "log-memory-dev",
+  "private": true,
+  "description": "Development tools for the log-memory mod. Not needed to use the mod.",
+  "license": "MIT",
+  "scripts": {
+    "validate": "claude plugin validate .",
+    "test:mod": "claude plugin test ."
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-code": "2.1.337"
+  }
+}

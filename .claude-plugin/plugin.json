@@ -1,0 +1,19 @@
+{
+  "name": "log-memory",
+  "version": "0.1.0",
+  "description": "Agent memory as read-only SQL and FTS5 search over your raw Claude Code transcripts",
+  "author": {
+    "name": "bcrisp4",
+    "url": "https://github.com/bcrisp4"
+  },
+  "homepage": "https://github.com/bcrisp4/claude-log-memory",
+  "repository": "https://github.com/bcrisp4/claude-log-memory",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "sqlite",
+    "fts5",
+    "transcripts",
+    "search"
+  ]
+}
