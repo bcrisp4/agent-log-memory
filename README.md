@@ -13,7 +13,7 @@ The mod does not summarise or extract facts when it stores a session. It keeps e
 
 Requirements:
 
-- Claude Code with mod support.
+- Claude Code 2.1.326 or later. Earlier versions do not load the mod.
 - [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 or later if your machine does not have it.
 - macOS or Linux.
 
