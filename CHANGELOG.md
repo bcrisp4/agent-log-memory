@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- README states the minimum Claude Code version: 2.1.326. Earlier versions do not load the mod.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
