@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-08
+
 ### Added
 
 - Claude Code mod `log-memory` with four read-only tools: `describe`, `search`, `read` and `query`.
@@ -14,4 +16,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - System prompt section that tells the agent to search the log before it answers about earlier work.
 - Read-only SQL: a read-only connection, an authorizer that allows only reads, a 10 s time limit and row and cell limits.
 
-[unreleased]: https://github.com/bcrisp4/claude-log-memory/commits/main
+[unreleased]: https://github.com/bcrisp4/claude-log-memory/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bcrisp4/claude-log-memory/releases/tag/v0.1.0
