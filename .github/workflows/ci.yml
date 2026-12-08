@@ -58,8 +58,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx claude plugin validate .
-      - run: npx claude plugin test .
+      - run: npm run validate
+      - run: npm run test:mod
 
   workflows:
     name: Workflow security lint
