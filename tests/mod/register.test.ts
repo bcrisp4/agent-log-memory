@@ -1,18 +1,21 @@
+import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 type Run = { argv: readonly string[]; init?: { stdin?: string } }
 
+const untruncated = { isStdoutTruncated: false, isStderrTruncated: false }
+
 // The engine beneath the mod: a login shell that finds uv, and a helper that
 // answers with the given reply. Records every helper call.
-function fakeHost(on: Parameters<Parameters<typeof test>[1]>[1], reply: unknown) {
+function fakeHost(on: On, reply: unknown) {
   const calls: Run[] = []
   on('process.hookEnv', () => ({ value: { SHELL: '/bin/zsh' } }))
   on('process.run', (_, e) => {
     if (e.argv[0] === '/bin/zsh') {
-      return { value: { exitCode: 0, stdout: '/opt/bin/uv\n', stderr: '' } }
+      return { value: { exitCode: 0, stdout: '/opt/bin/uv\n', stderr: '', ...untruncated } }
     }
     calls.push(e)
-    return { value: { exitCode: 0, stdout: `${JSON.stringify(reply)}\n`, stderr: '' } }
+    return { value: { exitCode: 0, stdout: `${JSON.stringify(reply)}\n`, stderr: '', ...untruncated } }
   })
   on('tool.register', (_, e) => ({ value: { tool: `mcp__log-memory__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))

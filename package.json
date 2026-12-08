@@ -4,7 +4,7 @@
   "description": "Development tools for the log-memory mod. Not needed to use the mod.",
   "license": "MIT",
   "scripts": {
-    "validate": "claude plugin validate .",
+    "validate": "claude plugin validate --strict .",
     "test:mod": "claude plugin test ."
   },
   "devDependencies": {
