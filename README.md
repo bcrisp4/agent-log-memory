@@ -94,12 +94,16 @@ This project applies the design that this article describes and evaluates:
 
 - Arjun Kumar, [The bitter lesson for agent memory](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory), Hatchery, 2026. The article argues for verbatim event logs with closed-loop SQL and FTS5 retrieval over write-time extraction. It reports results on DolphinBench, LongMemEval, BEAM and Continual Learning Bench.
 
-The tool design follows two open source codebases:
+The tool design follows two codebases:
 
 - [clavia-labs/tardigrade](https://github.com/clavia-labs/tardigrade) (MIT). Its `log` library defines the `describe`, `search` and `query` tools, the FTS5 snippet search and the read-only SQL limits.
-- [clavia-labs/agent-memory-benchmarks](https://github.com/clavia-labs/agent-memory-benchmarks). Its `sessions` library adds the multi-session index, incremental sync with watermarks, and the `read` tool.
+- [clavia-labs/agent-memory-benchmarks](https://github.com/clavia-labs/agent-memory-benchmarks) (published without a licence). Its `sessions` library adds the multi-session index, incremental sync with watermarks, and the `read` tool.
 
-This repository contains no code from either project.
+This repository includes no files from either project. The code is new Python. Some parts follow these projects closely:
+
+- The FTS5 search query in `src/log_memory/tools.py` uses the same snippet markers, snippet length and `limit + 1` paging as `lib/sessions.ts` in agent-memory-benchmarks.
+- The FTS5 error hint, the optional filters and some tool descriptions paraphrase the tardigrade `log` library.
+- The read window of 60 events and the 2 samples for each event type use the same limits as these projects.
 
 ## License
 
