@@ -21,6 +21,7 @@ DQS_ENABLED = False
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
     id INTEGER PRIMARY KEY,
+    client TEXT NOT NULL,
     path TEXT NOT NULL UNIQUE,
     session_id TEXT NOT NULL,
     agent_id TEXT,
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     source_id INTEGER NOT NULL REFERENCES sources(id),
     seq INTEGER NOT NULL,
+    client TEXT NOT NULL,
     session_id TEXT NOT NULL,
     agent_id TEXT,
     project TEXT,
@@ -66,6 +68,7 @@ END;
 CREATE VIEW IF NOT EXISTS sessions AS
 SELECT
     e.session_id,
+    max(e.client) AS client,
     max(e.project) AS project,
     (SELECT json_extract(t.record, '$.customTitle') FROM events t
       WHERE t.type = 'custom-title' AND t.session_id = e.session_id
@@ -77,6 +80,37 @@ SELECT
 FROM events e
 GROUP BY e.session_id;
 """
+
+# PRAGMA user_version of the schema above. Version 0 is the 0.1.0 schema, or
+# an empty database.
+SCHEMA_VERSION = 1
+
+# 0.1.0 stored only Claude Code transcripts, so old rows get that client.
+_MIGRATE_TO_1 = """
+ALTER TABLE sources ADD COLUMN client TEXT NOT NULL DEFAULT 'claude-code';
+ALTER TABLE events ADD COLUMN client TEXT NOT NULL DEFAULT 'claude-code';
+DROP VIEW IF EXISTS sessions;
+"""
+
+
+def _create_schema(conn: sqlite3.Connection) -> None:
+    # One transaction, so a crash never leaves a half-migrated database.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        has_events = conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'events'"
+        ).fetchone()
+        if version < 1 and has_events:
+            for statement in _MIGRATE_TO_1.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
+        conn.executescript(SCHEMA)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def _base_config(conn: sqlite3.Connection) -> None:
@@ -105,7 +139,7 @@ def open_writer(db: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA temp_store = MEMORY")
-    conn.executescript(SCHEMA)
+    _create_schema(conn)
     return conn
 
 

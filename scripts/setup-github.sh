@@ -4,7 +4,7 @@
 # Requires: gh, signed in as a repository admin.
 set -euo pipefail
 
-repo="${1:-bcrisp4/claude-log-memory}"
+repo="${1:-bcrisp4/agent-log-memory}"
 
 echo "Repository settings for $repo"
 gh api --method PATCH "repos/$repo" --silent --input - <<'JSON'
@@ -79,7 +79,6 @@ put_ruleset main <<'JSON'
           { "context": "Changelog updated" },
           { "context": "Dependency review" },
           { "context": "Analyze (python)" },
-          { "context": "Analyze (javascript-typescript)" },
           { "context": "Analyze (actions)" }
         ]
       }

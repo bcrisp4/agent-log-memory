@@ -1,0 +1,43 @@
+{
+  "name": "log-memory",
+  "version": "0.1.0",
+  "description": "Agent memory as read-only SQL and FTS5 search over your raw Claude Code and Codex transcripts",
+  "author": {
+    "name": "bcrisp4",
+    "url": "https://github.com/bcrisp4"
+  },
+  "homepage": "https://github.com/bcrisp4/agent-log-memory",
+  "repository": "https://github.com/bcrisp4/agent-log-memory",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "sqlite",
+    "fts5",
+    "transcripts",
+    "search",
+    "codex"
+  ],
+  "mcpServers": {
+    "log-memory": {
+      "command": "uv",
+      "cwd": ".",
+      "args": [
+        "run",
+        "--project",
+        ".",
+        "--frozen",
+        "--no-dev",
+        "--inexact",
+        "--quiet",
+        "log-memory",
+        "mcp"
+      ]
+    }
+  },
+  "interface": {
+    "displayName": "log-memory",
+    "shortDescription": "Search your past Claude Code and Codex sessions",
+    "developerName": "bcrisp4",
+    "category": "Productivity"
+  }
+}

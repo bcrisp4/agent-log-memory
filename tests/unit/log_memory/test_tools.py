@@ -9,15 +9,19 @@ import pytest
 from log_memory.ingest import sync
 from log_memory.tools import ToolError, describe, query, read, search
 
-from .conftest import assistant_blocks, tool_result, user_text
+from .conftest import assistant_blocks, codex_message, tool_result, user_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from log_memory.clients import Client
+
 
 @pytest.fixture
-def indexed(db: Path, projects: Path, write_transcript: Callable[..., Path]) -> Path:
+def indexed(
+    db: Path, clients: tuple[Client, ...], write_transcript: Callable[..., Path]
+) -> Path:
     """Index two sessions in two projects and return the database path."""
     write_transcript(
         [
@@ -38,7 +42,7 @@ def indexed(db: Path, projects: Path, write_transcript: Callable[..., Path]) -> 
         session="s2",
         project="-Users-ben-src-cloud",
     )
-    sync(db, projects)
+    sync(db, clients)
     return db
 
 
@@ -162,3 +166,22 @@ class TestDescribe:
 
         assert "message" in result["fields"]
         assert result["samples"][0]["type"] == "assistant"
+
+
+class TestClientFilter:
+    def test_search_filters_by_client(
+        self,
+        db: Path,
+        clients: tuple[Client, ...],
+        write_transcript: Callable[..., Path],
+        write_rollout: Callable[..., Path],
+    ) -> None:
+        write_transcript([user_text("grafana dashboards in claude")])
+        write_rollout([codex_message("user", "grafana dashboards in codex")])
+        sync(db, clients)
+
+        result = search(db, query="grafana", client="codex")
+
+        assert [h["snippet"] for h in result["hits"]] == [
+            "[grafana] dashboards in codex"
+        ]

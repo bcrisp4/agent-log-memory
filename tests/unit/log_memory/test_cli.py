@@ -1,87 +1,70 @@
-"""Tests for the JSON command-line interface the mod calls."""
+"""Tests for the command-line entry point."""
 
 from __future__ import annotations
 
 import io
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from log_memory.cli import main
+from log_memory.cli import default_db, main
 
-from .conftest import user_text
+from .conftest import codex_message, user_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
 
-def run(db: Path, projects: Path, *argv: str, stdin: str = "{}") -> dict[str, Any]:
-    out = io.StringIO()
-    main(
-        ["--db", str(db), "--projects", str(projects), *argv],
-        stdin=io.StringIO(stdin),
-        stdout=out,
-    )
-    return json.loads(out.getvalue())
-
-
-class TestCli:
-    def test_tool_command_syncs_new_lines_before_answering(
-        self, db: Path, projects: Path, write_transcript: Callable[..., Path]
+class TestSync:
+    def test_sync_reads_both_clients_and_reports_counts(
+        self,
+        db: Path,
+        projects: Path,
+        codex_home: Path,
+        write_transcript: Callable[..., Path],
+        write_rollout: Callable[..., Path],
     ) -> None:
-        write_transcript([user_text("the vault token expired")])
+        write_transcript([user_text("one"), user_text("two")])
+        write_rollout([codex_message("user", "three")])
+        out = io.StringIO()
 
-        reply = run(db, projects, "search", stdin='{"query": "vault"}')
+        main(
+            [
+                "--db",
+                str(db),
+                "--claude-dir",
+                str(projects.parent),
+                "--codex-dir",
+                str(codex_home),
+                "sync",
+            ],
+            stdout=out,
+        )
 
-        assert reply["ok"] is True
-        assert [h["session_id"] for h in reply["result"]["hits"]] == ["s1"]
-        assert reply["sync"]["events"] == 1
+        reply = json.loads(out.getvalue())
+        assert reply["files"] == 2
+        assert reply["events"] == 3
+        assert reply["complete"] is True
 
-    def test_tool_errors_are_returned_as_json(
-        self, db: Path, projects: Path, write_transcript: Callable[..., Path]
-    ) -> None:
-        write_transcript([user_text("hello")])
 
-        reply = run(db, projects, "query", stdin='{"sql": "DELETE FROM events"}')
+class TestDefaultDb:
+    def test_moves_a_log_from_before_0_2_0(self, tmp_path: Path) -> None:
+        old = tmp_path / "claude-log-memory"
+        old.mkdir()
+        (old / "log.sqlite").write_text("old log")
+        new = tmp_path / "agent-log-memory"
 
-        assert reply["ok"] is False
-        assert "read-only" in reply["error"]
+        path = default_db(new, old)
 
-    def test_unknown_input_fields_are_rejected(
-        self, db: Path, projects: Path, write_transcript: Callable[..., Path]
-    ) -> None:
-        write_transcript([user_text("hello")])
+        assert path == new / "log.sqlite"
+        assert path.read_text() == "old log"
+        assert not old.exists()
 
-        reply = run(db, projects, "read", stdin='{"event_id": 1, "bogus": 2}')
+    def test_leaves_both_folders_when_the_new_one_exists(self, tmp_path: Path) -> None:
+        old = tmp_path / "claude-log-memory"
+        old.mkdir()
+        new = tmp_path / "agent-log-memory"
+        new.mkdir()
 
-        assert reply["ok"] is False
-        assert "bogus" in reply["error"]
-
-    def test_sync_command_reports_what_it_stored(
-        self, db: Path, projects: Path, write_transcript: Callable[..., Path]
-    ) -> None:
-        write_transcript([user_text("a"), user_text("b")])
-
-        reply = run(db, projects, "sync")
-
-        assert reply == {
-            "ok": True,
-            "result": {
-                "files": 1,
-                "events": 2,
-                "malformed": 0,
-                "complete": True,
-                "skipped": None,
-                "errors": [],
-            },
-        }
-
-    def test_input_that_is_not_an_object_is_rejected(
-        self, db: Path, projects: Path, write_transcript: Callable[..., Path]
-    ) -> None:
-        write_transcript([user_text("a")])
-
-        reply = run(db, projects, "search", stdin="[1, 2]")
-
-        assert reply["ok"] is False
-        assert "JSON object" in reply["error"]
+        assert default_db(new, old) == new / "log.sqlite"
+        assert old.exists()

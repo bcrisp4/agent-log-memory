@@ -1,4 +1,4 @@
-"""Incremental ingestion of Claude Code JSONL transcripts into the event log.
+"""Incremental ingestion of agent JSONL transcripts into the event log.
 
 Each transcript file has a saved byte offset. A sync reads only bytes past the
 offset, stores each complete line verbatim, and moves the offset in the same
@@ -12,34 +12,16 @@ import fcntl
 import json
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from log_memory.render import render
 from log_memory.store import open_writer
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Generator
-    from pathlib import Path
+    from collections.abc import Generator, Sequence
 
-# Client bookkeeping rows: request payloads that repeat the conversation, and
-# UI or billing state. They are about 40% of transcript bytes and hold nothing
-# a memory question needs.
-EXCLUDED_TYPES = frozenset(
-    {
-        "api-request",
-        "api-request-blob",
-        "api-request-route",
-        "api-request-shape",
-        "atis-latch",
-        "cost-state",
-        "data-flow-incomplete",
-        "data-flow-records",
-        "denial-counts",
-        "file-history-delta",
-        "file-history-snapshot",
-    }
-)
+    from log_memory.clients import Client
 
 MAX_TEXT_CHARS = 100_000
 BATCH_LINES = 2000
@@ -85,14 +67,6 @@ def _sync_lock(db: Path) -> Generator[bool]:
         yield True
 
 
-def _identity(path: Path) -> tuple[str, str | None]:
-    # Main transcript: <project>/<session>.jsonl
-    # Subagent:        <project>/<session>/subagents/agent-<id>.jsonl
-    if path.parent.name == "subagents":
-        return path.parents[1].name, path.stem.removeprefix("agent-")
-    return path.stem, None
-
-
 @dataclass
 class _Source:
     id: int
@@ -101,47 +75,39 @@ class _Source:
     project: str | None
 
 
-def _source(conn: sqlite3.Connection, path: Path) -> _Source:
+def _source(conn: sqlite3.Connection, client: Client, path: Path) -> _Source:
     row = conn.execute(
         "SELECT id, offset, next_seq, project FROM sources WHERE path = ?",
         (str(path),),
     ).fetchone()
     if row is not None:
         return _Source(*row)
-    session_id, agent_id = _identity(path)
+    if client.relink_moved:
+        for source_id, old_path in conn.execute(
+            "SELECT id, path FROM sources WHERE client = ? AND path LIKE ?",
+            (client.name, "%/" + path.name),
+        ).fetchall():
+            if Path(old_path).name == path.name and not Path(old_path).exists():
+                conn.execute(
+                    "UPDATE sources SET path = ? WHERE id = ?", (str(path), source_id)
+                )
+                return _Source(
+                    *conn.execute(
+                        "SELECT id, offset, next_seq, project FROM sources"
+                        " WHERE id = ?",
+                        (source_id,),
+                    ).fetchone()
+                )
+    session_id, agent_id = client.identity(path)
     cursor = conn.execute(
-        "INSERT INTO sources (path, session_id, agent_id) VALUES (?, ?, ?)",
-        (str(path), session_id, agent_id),
+        "INSERT INTO sources (client, path, session_id, agent_id) VALUES (?, ?, ?, ?)",
+        (client.name, str(path), session_id, agent_id),
     )
     return _Source(cast("int", cursor.lastrowid), 0, 0, None)
 
 
-def _tool_names(record: dict[str, Any]) -> str | None:
-    message = record.get("message")
-    if not isinstance(message, dict):
-        return None
-    content = cast("dict[str, object]", message).get("content")
-    if not isinstance(content, list):
-        return None
-    names = [
-        str(cast("dict[str, object]", b).get("name"))
-        for b in cast("list[object]", content)
-        if isinstance(b, dict)
-        and cast("dict[str, object]", b).get("type") == "tool_use"
-    ]
-    return ",".join(names) or None
-
-
-def _role(record: dict[str, Any]) -> str | None:
-    message = record.get("message")
-    if isinstance(message, dict):
-        role = cast("dict[str, object]", message).get("role")
-        return role if isinstance(role, str) else None
-    return None
-
-
 def _ingest_batch(
-    conn: sqlite3.Connection, path: Path, size: int
+    conn: sqlite3.Connection, client: Client, path: Path, size: int
 ) -> tuple[int, int, bool]:
     """Store up to one batch of new lines from ``path``.
 
@@ -150,7 +116,7 @@ def _ingest_batch(
     """
     conn.execute("BEGIN IMMEDIATE")
     try:
-        source = _source(conn, path)
+        source = _source(conn, client, path)
         if size < source.offset:
             conn.execute(
                 "UPDATE sources SET status = 'shrank; not re-read' WHERE id = ?",
@@ -158,7 +124,7 @@ def _ingest_batch(
             )
             conn.execute("COMMIT")
             return 0, 0, True
-        session_id, agent_id = _identity(path)
+        session_id, agent_id = client.identity(path)
         stored = malformed = lines = 0
         offset, seq, project = source.offset, source.next_seq, source.project
         done = True
@@ -183,31 +149,32 @@ def _ingest_batch(
                     malformed += 1
                     continue
                 record = cast("dict[str, Any]", decoded)
-                cwd = record.get("cwd")
-                if isinstance(cwd, str):
+                cwd = client.cwd(record)
+                if cwd is not None:
                     project = cwd
-                kind = str(record.get("type", ""))
-                if kind in EXCLUDED_TYPES:
+                parsed = client.parse(record)
+                if parsed.type in client.excluded:
                     continue
-                text = render(record)
+                text = parsed.text
                 conn.execute(
-                    "INSERT INTO events (source_id, seq, session_id, agent_id,"
-                    " project, ts, type, role, tool, is_sidechain, uuid,"
+                    "INSERT INTO events (source_id, seq, client, session_id,"
+                    " agent_id, project, ts, type, role, tool, is_sidechain, uuid,"
                     " parent_uuid, text, text_truncated, record)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         source.id,
                         seq - 1,
-                        str(record.get("sessionId") or session_id),
+                        client.name,
+                        parsed.session_id or session_id,
                         agent_id,
                         project,
-                        record.get("timestamp"),
-                        kind,
-                        _role(record),
-                        _tool_names(record),
-                        int(bool(record.get("isSidechain"))),
-                        record.get("uuid"),
-                        record.get("parentUuid"),
+                        parsed.ts,
+                        parsed.type,
+                        parsed.role,
+                        parsed.tool,
+                        int(parsed.is_sidechain),
+                        parsed.uuid,
+                        parsed.parent_uuid,
                         text[:MAX_TEXT_CHARS],
                         int(len(text) > MAX_TEXT_CHARS),
                         raw.decode("utf-8", errors="replace").rstrip("\n"),
@@ -226,15 +193,17 @@ def _ingest_batch(
     return stored, malformed, done
 
 
-def sync(db: Path, projects: Path, budget_s: float | None = None) -> SyncResult:
-    """Bring the event log up to date with the transcripts under ``projects``.
+def sync(
+    db: Path, clients: Sequence[Client], budget_s: float | None = None
+) -> SyncResult:
+    """Bring the event log up to date with the transcripts of ``clients``.
 
     Only one sync runs at a time. A sync that finds another one running returns
     at once with ``skipped`` set, because the running one covers the same files.
 
     Args:
         db: Path of the SQLite database file.
-        projects: Root folder of transcripts, normally ``~/.claude/projects``.
+        clients: The agent clients whose transcripts to read.
         budget_s: Seconds to spend before returning with ``complete=False``.
             None means no limit.
 
@@ -248,11 +217,16 @@ def sync(db: Path, projects: Path, budget_s: float | None = None) -> SyncResult:
         conn = open_writer(db)
         try:
             offsets = dict(conn.execute("SELECT path, offset FROM sources"))
-            files = sorted(projects.rglob("*.jsonl"))
+            files = [
+                (client, path)
+                for client in clients
+                for root in client.roots
+                for path in sorted(root.rglob(client.pattern))
+            ]
             events = malformed = 0
             errors: list[str] = []
             complete = True
-            for path in files:
+            for client, path in files:
                 try:
                     size = path.stat().st_size
                 except OSError as exc:
@@ -266,7 +240,7 @@ def sync(db: Path, projects: Path, budget_s: float | None = None) -> SyncResult:
                         complete = False
                         break
                     try:
-                        stored, bad, done = _ingest_batch(conn, path, size)
+                        stored, bad, done = _ingest_batch(conn, client, path, size)
                     except OSError as exc:
                         errors.append(f"{path}: {exc}")
                         break

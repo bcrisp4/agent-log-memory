@@ -1,9 +1,10 @@
-"""JSON command-line interface that the Claude Code mod calls.
+"""Command-line entry point: the MCP server and a manual sync.
 
-Usage: ``log-memory [--db PATH] [--projects PATH] COMMAND``. Tool commands read
-one JSON object of arguments on stdin. Every command writes one JSON object to
-stdout: ``{"ok": true, "result": ..., "sync": ...}`` or
-``{"ok": false, "error": "..."}``.
+Usage: ``log-memory [--db PATH] [--claude-dir PATH] [--codex-dir PATH] COMMAND``.
+
+- ``mcp`` serves the log tools over stdio. It starts a full sync in the
+  background, so the first session after an install backfills the log.
+- ``sync`` indexes new transcript lines and writes the counts as JSON.
 """
 
 from __future__ import annotations
@@ -13,111 +14,107 @@ import dataclasses
 import json
 import os
 import sys
+import threading
+from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TextIO, cast
+from typing import TYPE_CHECKING, TextIO, cast
 
-from log_memory import tools
+import anyio
+from mcp.server.stdio import stdio_server
+
+from log_memory.clients import Client, claude_code, codex
 from log_memory.ingest import sync
+from log_memory.server import build_server
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
-DEFAULT_DB = Path.home() / ".local/share/claude-log-memory/log.sqlite"
-DEFAULT_PROJECTS = Path.home() / ".claude/projects"
-# A tool call must answer quickly. During the first backfill this sync stops
-# early; the background sync from session start finishes the work.
-TOOL_SYNC_BUDGET_S = 3.0
+DATA_DIR = Path.home() / ".local/share/agent-log-memory"
+# Releases before 0.2.0 kept the log here. The first run moves it.
+OLD_DATA_DIR = Path.home() / ".local/share/claude-log-memory"
+DB_NAME = "log.sqlite"
 
-# Tool input field names, as the agent sees them, mapped to Python arguments.
-_TOOLS: dict[str, tuple[Callable[..., dict[str, Any]], dict[str, str]]] = {
-    "describe": (tools.describe, {"type": "kind"}),
-    "search": (
-        tools.search,
-        {
-            "query": "query",
-            "project": "project",
-            "session_id": "session_id",
-            "type": "kind",
-            "role": "role",
-            "since": "since",
-            "until": "until",
-            "limit": "limit",
-        },
-    ),
-    "read": (
-        tools.read,
-        {"event_id": "event_id", "before": "before", "after": "after"},
-    ),
-    "query": (tools.query, {"sql": "sql", "max_rows": "max_rows"}),
-}
+
+def default_db(data_dir: Path = DATA_DIR, old_data_dir: Path = OLD_DATA_DIR) -> Path:
+    """Return the default database path, after moving a pre-0.2.0 log there.
+
+    Args:
+        data_dir: The data folder.
+        old_data_dir: The data folder of releases before 0.2.0.
+
+    Returns:
+        ``<data_dir>/log.sqlite``.
+    """
+    if not data_dir.exists() and old_data_dir.exists():
+        data_dir.parent.mkdir(parents=True, exist_ok=True)
+        old_data_dir.rename(data_dir)
+    return data_dir / DB_NAME
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="log-memory", description=__doc__)
-    parser.add_argument(
-        "--db", type=Path, default=Path(os.environ.get("LOG_MEMORY_DB", DEFAULT_DB))
+    parser = argparse.ArgumentParser(
+        prog="log-memory",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    db = os.environ.get("LOG_MEMORY_DB") or None
     parser.add_argument(
-        "--projects",
+        "--db",
         type=Path,
-        default=Path(os.environ.get("LOG_MEMORY_PROJECTS", DEFAULT_PROJECTS)),
+        default=None if db is None else Path(db),
+        help="log database (default: $LOG_MEMORY_DB, else"
+        " ~/.local/share/agent-log-memory/log.sqlite)",
     )
-    parser.add_argument("command", choices=["sync", *_TOOLS])
+    parser.add_argument(
+        "--claude-dir",
+        type=Path,
+        default=Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
+        help="Claude Code folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)",
+    )
+    parser.add_argument(
+        "--codex-dir",
+        type=Path,
+        default=Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"),
+        help="Codex folder (default: $CODEX_HOME, else ~/.codex)",
+    )
+    parser.add_argument("command", choices=["mcp", "sync"])
     parser.add_argument(
         "--budget", type=float, default=None, help="sync: seconds before stopping"
     )
     return parser
 
 
-def _call(command: str, db: Path, raw: str) -> dict[str, Any]:
-    function, fields = _TOOLS[command]
-    payload: object = json.loads(raw or "{}")
-    if not isinstance(payload, dict):
-        raise tools.ToolError("input must be a JSON object")
-    arguments: dict[str, Any] = {}
-    for key, value in cast("dict[str, object]", payload).items():
-        if key not in fields:
-            raise tools.ToolError(
-                f"unknown input field {key!r}; expected one of {sorted(fields)}"
-            )
-        if value is not None:
-            arguments[fields[key]] = value
-    try:
-        return function(db, **arguments)
-    except TypeError as exc:
-        raise tools.ToolError(f"invalid input: {exc}") from exc
+async def _serve(db: Path, clients: Sequence[Client]) -> None:
+    server = build_server(db, clients, version("log-memory"))
+    async with stdio_server() as (read_stream, write_stream):
+        await server.run(
+            read_stream, write_stream, server.create_initialization_options()
+        )
 
 
-def main(
-    argv: Sequence[str] | None = None,
-    stdin: TextIO = sys.stdin,
-    stdout: TextIO = sys.stdout,
-) -> int:
-    """Run one command and write its JSON reply.
+def main(argv: Sequence[str] | None = None, stdout: TextIO = sys.stdout) -> int:
+    """Run one command.
 
     Args:
         argv: Arguments without the program name. None reads ``sys.argv``.
-        stdin: Source of the tool's JSON input.
-        stdout: Destination of the JSON reply.
+        stdout: Destination of the ``sync`` reply.
 
     Returns:
-        The process exit code: 0 when a reply was written, even for tool errors.
+        The process exit code.
     """
     args = _parser().parse_args(argv)
-    reply: dict[str, Any]
+    db = cast("Path | None", args.db) or default_db()
+    clients = (claude_code(args.claude_dir), codex(args.codex_dir))
     if args.command == "sync":
-        result = sync(args.db, args.projects, budget_s=args.budget)
-        reply = {"ok": True, "result": dataclasses.asdict(result)}
-    else:
-        synced = sync(args.db, args.projects, budget_s=TOOL_SYNC_BUDGET_S)
-        try:
-            result_data = _call(args.command, args.db, stdin.read())
-            reply = {"ok": True, "result": result_data}
-        except (tools.ToolError, json.JSONDecodeError) as exc:
-            reply = {"ok": False, "error": str(exc)}
-        reply["sync"] = dataclasses.asdict(synced)
-    json.dump(reply, stdout, ensure_ascii=False, default=str)
-    stdout.write("\n")
+        result = sync(db, clients, budget_s=args.budget)
+        json.dump(dataclasses.asdict(result), stdout)
+        stdout.write("\n")
+        return 0
+    # Catch up after time away, and backfill on first run, without holding up
+    # the agent. A daemon thread dies with the server; each batch is its own
+    # transaction, so a sync cut short loses nothing.
+    threading.Thread(target=sync, args=(db, clients), daemon=True).start()
+    anyio.run(_serve, db, clients)
     return 0
 
 
