@@ -6,7 +6,7 @@ Usage:
 
 ``prepare`` moves the ``[Unreleased]`` entries of CHANGELOG.md under a new
 version heading, updates the link references, sets the version in
-pyproject.toml and .claude-plugin/plugin.json, and points the marketplace entry
+pyproject.toml and both plugin manifests, and points the marketplace entry
 at the new tag. ``check`` fails unless the tag, the versions, the marketplace
 ref and a CHANGELOG.md section agree.
 """
@@ -19,7 +19,9 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-REPO_URL = "https://github.com/bcrisp4/claude-log-memory"
+REPO_URL = "https://github.com/bcrisp4/agent-log-memory"
+# Claude Code reads the first, Codex the second. Both carry the version.
+PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 SECTION = re.compile(
     r"^## \[(?P<name>[^\]]+)\](?: - \d{4}-\d{2}-\d{2})?$", re.MULTILINE
@@ -74,7 +76,6 @@ def prepare(root: Path, version: str, today: date | None = None) -> None:
     _parse(version)
     changelog_path = root / "CHANGELOG.md"
     pyproject_path = root / "pyproject.toml"
-    plugin_path = root / ".claude-plugin/plugin.json"
     marketplace_path = root / ".claude-plugin/marketplace.json"
     changelog = changelog_path.read_text()
     pyproject = pyproject_path.read_text()
@@ -115,9 +116,11 @@ def prepare(root: Path, version: str, today: date | None = None) -> None:
     pyproject_path.write_text(
         PROJECT_VERSION.sub(rf"\g<1>{version}\g<3>", pyproject, count=1)
     )
-    plugin = json.loads(plugin_path.read_text())
-    plugin["version"] = version
-    plugin_path.write_text(json.dumps(plugin, indent=2) + "\n")
+    for manifest in PLUGIN_MANIFESTS:
+        plugin_path = root / manifest
+        plugin = json.loads(plugin_path.read_text())
+        plugin["version"] = version
+        plugin_path.write_text(json.dumps(plugin, indent=2) + "\n")
     # Users install from the marketplace on main. Its entry names the release
     # tag, so unreleased commits on main never reach them.
     marketplace = json.loads(marketplace_path.read_text())
@@ -144,12 +147,12 @@ def check(root: Path, tag: str) -> str:
     version = tag[1:]
     _parse(version)
     pyproject = _project_version((root / "pyproject.toml").read_text())
-    plugin = json.loads((root / ".claude-plugin/plugin.json").read_text())["version"]
-    if pyproject != version or plugin != version:
-        raise ReleaseError(
-            f"tag {tag} does not match pyproject.toml ({pyproject})"
-            f" and plugin.json ({plugin})"
-        )
+    if pyproject != version:
+        raise ReleaseError(f"tag {tag} does not match pyproject.toml ({pyproject})")
+    for manifest in PLUGIN_MANIFESTS:
+        plugin = json.loads((root / manifest).read_text())["version"]
+        if plugin != version:
+            raise ReleaseError(f"tag {tag} does not match {manifest} ({plugin})")
     marketplace = json.loads((root / ".claude-plugin/marketplace.json").read_text())
     refs = {entry["source"].get("ref") for entry in marketplace["plugins"]}
     if refs != {tag}:

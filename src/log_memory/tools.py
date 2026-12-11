@@ -59,11 +59,12 @@ def _run(
 
 # Each optional filter is "? IS NULL OR ...", so the SQL text is fixed.
 _SEARCH_SQL = """
-SELECT e.id, e.session_id, e.agent_id, e.project, e.ts, e.type, e.role, e.seq,
+SELECT e.id, e.client, e.session_id, e.agent_id, e.project, e.ts, e.type, e.role, e.seq,
        bm25(events_fts) AS score,
        snippet(events_fts, 0, '[', ']', '...', 32) AS snippet
 FROM events_fts JOIN events e ON e.id = events_fts.rowid
 WHERE events_fts MATCH ?
+  AND (? IS NULL OR e.client = ?)
   AND (? IS NULL OR e.project LIKE '%' || ? || '%')
   AND (? IS NULL OR e.session_id = ?)
   AND (? IS NULL OR e.type = ?)
@@ -79,6 +80,7 @@ def search(
     db: Path,
     *,
     query: str,
+    client: str | None = None,
     project: str | None = None,
     session_id: str | None = None,
     kind: str | None = None,
@@ -93,6 +95,7 @@ def search(
     Args:
         db: Path of the SQLite database file.
         query: FTS5 MATCH expression.
+        client: Exact agent client, such as ``claude-code`` or ``codex``.
         project: Substring of the project folder.
         session_id: Exact session id.
         kind: Exact event type, such as ``user`` or ``assistant``.
@@ -111,6 +114,8 @@ def search(
     limit = max(1, min(limit, MAX_SEARCH_RESULTS))
     params = (
         query,
+        client,
+        client,
         project,
         project,
         session_id,
@@ -142,6 +147,7 @@ def search(
         conn.close()
     columns = [
         "id",
+        "client",
         "session_id",
         "agent_id",
         "project",
@@ -185,13 +191,14 @@ def read(
     try:
         anchor = _run(
             conn,
-            "SELECT source_id, seq, session_id, agent_id, project FROM events"
+            "SELECT source_id, seq, client, session_id, agent_id, project"
+            " FROM events"
             " WHERE id = ?",
             (event_id,),
         ).fetchone()
         if anchor is None:
             raise ToolError(f"no event has id {event_id}")
-        source_id, seq, session_id, agent_id, project = anchor
+        source_id, seq, client, session_id, agent_id, project = anchor
         rows = _run(
             conn,
             "SELECT id, seq, ts, type, role, tool, text FROM events"
@@ -216,6 +223,7 @@ def read(
             }
         )
     return {
+        "client": client,
         "session_id": session_id,
         "agent_id": agent_id,
         "project": project,
@@ -283,9 +291,11 @@ def query(
 TABLE_DOCS = {
     "events": (
         "One row per stored transcript line. id, source_id, seq (line number in"
-        " its file), session_id, agent_id (set for subagent transcripts),"
+        " its file), client (claude-code or codex), session_id, agent_id (set"
+        " for Claude Code subagent transcripts),"
         " project (working folder), ts (ISO-8601 UTC), type, role, tool"
-        " (comma-separated tool_use names), is_sidechain, uuid, parent_uuid,"
+        " (comma-separated names of the tools called), is_sidechain, uuid,"
+        " parent_uuid,"
         " text (rendered searchable text, max 100000 chars), text_truncated,"
         " record (the verbatim JSON line; use json_extract)."
     ),
@@ -294,10 +304,11 @@ TABLE_DOCS = {
         " Use: events_fts MATCH '...', bm25(events_fts), snippet(...)."
     ),
     "sessions": (
-        "View: session_id, project, title, first_ts, last_ts, events, subagents."
+        "View: session_id, client, project, title, first_ts, last_ts, events,"
+        " subagents."
     ),
     "sources": (
-        "One row per transcript file: path, session_id, agent_id, project,"
+        "One row per transcript file: client, path, session_id, agent_id, project,"
         " offset, next_seq, status."
     ),
 }

@@ -1,9 +1,11 @@
 [project]
 name = "log-memory"
 version = "0.1.0"
-description = "Read-only SQL and FTS5 search over Claude Code transcripts"
+description = "MCP server: read-only SQL and FTS5 search over Claude Code and Codex transcripts"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "mcp>=2.3",
+]
 
 [project.scripts]
 log-memory = "log_memory.cli:main"

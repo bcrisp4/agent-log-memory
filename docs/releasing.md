@@ -30,15 +30,15 @@ The workflow starts when a `v*.*.*` tag arrives.
 
 1. It checks that the tagged commit is on `main`.
 2. It checks that the `CI OK` check passed on the tagged commit.
-3. It runs `scripts/release.py check`, which fails unless the tag, `pyproject.toml`, `.claude-plugin/plugin.json` and CHANGELOG.md agree.
+3. It runs `scripts/release.py check`, which fails unless the tag, `pyproject.toml`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and CHANGELOG.md agree.
 4. It creates the GitHub release, with the CHANGELOG.md section as the release notes.
 
 If a step fails, no release is made. Delete the tag (`git push origin :refs/tags/vX.Y.Z`), fix the cause on `main`, and tag again.
 
 ## How users get the release
 
-Users add the marketplace in `.claude-plugin/marketplace.json` on `main`. Its plugin entry names a release tag in `source.ref`. Claude Code installs the plugin from that tag, so commits on `main` that are not in a release do not reach users.
+Users add the marketplace in `.claude-plugin/marketplace.json` on `main`. Claude Code and Codex both read this file. Its plugin entry names a release tag in `source.ref`. The agents install the plugin from that tag, so commits on `main` that are not in a release do not reach users.
 
-`scripts/release.py prepare` sets `source.ref` to the new tag and sets the version in `.claude-plugin/plugin.json`. Claude Code uses that version to find updates. Users get the release when they run `/plugin update log-memory`, or when Claude Code refreshes the marketplace.
+`scripts/release.py prepare` sets `source.ref` to the new tag and sets the version in both plugin manifests. The agents use that version to find updates. Claude Code users get the release when they run `/plugin update log-memory`, or when Claude Code refreshes the marketplace. Codex users get it when they run `codex plugin marketplace upgrade`.
 
 Between step 7 and step 9, `source.ref` names a tag that does not exist yet, and new installs fail. Push the tag directly after the merge.

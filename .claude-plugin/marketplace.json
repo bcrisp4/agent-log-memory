@@ -1,6 +1,6 @@
 {
   "name": "log-memory",
-  "description": "log-memory: agent memory over raw Claude Code transcripts",
+  "description": "log-memory: agent memory over raw Claude Code and Codex transcripts",
   "owner": {
     "name": "bcrisp4",
     "url": "https://github.com/bcrisp4"
@@ -8,10 +8,10 @@
   "plugins": [
     {
       "name": "log-memory",
-      "description": "Agent memory as read-only SQL and FTS5 search over your raw Claude Code transcripts",
+      "description": "Agent memory as read-only SQL and FTS5 search over your raw Claude Code and Codex transcripts",
       "source": {
-        "source": "github",
-        "repo": "bcrisp4/claude-log-memory",
+        "source": "url",
+        "url": "https://github.com/bcrisp4/agent-log-memory.git",
         "ref": "v0.1.0"
       }
     }
