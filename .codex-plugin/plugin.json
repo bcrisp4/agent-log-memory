@@ -1,6 +1,6 @@
 {
   "name": "log-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agent memory as read-only SQL and FTS5 search over your raw Claude Code and Codex transcripts",
   "author": {
     "name": "bcrisp4",
